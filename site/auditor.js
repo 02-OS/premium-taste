@@ -206,9 +206,13 @@
 
   function attrValue(attrs, names) {
     for (var i = 0; i < names.length; i++) {
-      var re = new RegExp("(?:^|[\\s/>])" + names[i] + "\\s*=\\s*(['\"])([\\s\\S]*?)\\1", "i");
+      var escaped = escapeRegex(names[i]);
+      var re = new RegExp("(?:^|[\\s/>])" + escaped + "\\s*=\\s*(['\"])([\\s\\S]*?)\\1", "i");
       var match = re.exec(attrs);
       if (match) return match[2];
+      var bare = new RegExp("(?:^|[\\s])" + escaped + "\\s*=\\s*([^\\s\"'`=<>]+)", "i");
+      var bareMatch = bare.exec(attrs);
+      if (bareMatch) return bareMatch[1];
     }
     return null;
   }
@@ -246,7 +250,7 @@
     var re = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
     var m;
     while ((m = re.exec(text)) !== null) {
-      segs.push({ seg: m[1], base: m.index + m[0].indexOf(m[1]) });
+      segs.push({ seg: m[1], base: m.index + m[0].indexOf(">") + 1 });
     }
     return segs;
   }
@@ -295,6 +299,16 @@
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
+  var MARKUP_EXTS = new Set([".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".astro"]);
+
+  function fileExt(label) {
+    var name = String(label || "");
+    var slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+    var base = slash >= 0 ? name.slice(slash + 1) : name;
+    var dot = base.lastIndexOf(".");
+    return dot > 0 ? base.slice(dot).toLowerCase() : ".html";
+  }
+
   function auditCode(rawText, fileLabel, options) {
     var text = String(rawText || "");
     var label = fileLabel || "snippet.html";
@@ -303,7 +317,9 @@
     (opts.allowFonts || []).forEach(function (name) {
       if (String(name).trim()) allowFonts[String(name).trim().toLowerCase()] = true;
     });
-    var isCssOnly = /\.css$/i.test(label);
+    var ext = fileExt(label);
+    var isCssOnly = ext === ".css";
+    var isMarkup = MARKUP_EXTS.has(ext);
     var newlineAt = [];
     for (var ni = 0; ni < text.length; ni++) {
       if (text.charCodeAt(ni) === 10) newlineAt.push(ni);
@@ -655,7 +671,7 @@
     }
 
     // 9. HTML/JSX structural, copy & accessibility checks
-    if (!isCssOnly) {
+    if (isMarkup) {
       var labelFors = {};
       var openTags = iterOpenTags(text);
       openTags.forEach(function (tag) {
@@ -754,9 +770,8 @@
       var divClickRe = /<(div|span)\b([^>]*\bon(?:click|Click)\s*=[^>]*)>/g;
       while ((m = divClickRe.exec(copyHtml)) !== null) {
         if (!/\brole=["']?(?:button|link|menuitem|tab)/i.test(m[2])) {
-          var divPos = text.indexOf(m[0]);
           add(
-            lineAt(divPos !== -1 ? divPos : 0),
+            lineAt(m.index),
             "a11y.semantics",
             "accessibility",
             "error",
@@ -781,9 +796,8 @@
       var tblM = /<table\b/i.exec(copyHtml);
       var usesExtCss = /<link\b[^>]+rel=["']stylesheet["']/i.test(text) || /import\s+["'][^"']+\.css/.test(text);
       if (tblM && !usesExtCss && text.indexOf("tabular-nums") === -1) {
-        var tblPos = text.indexOf(tblM[0]);
         add(
-          lineAt(tblPos !== -1 ? tblPos : 0),
+          lineAt(tblM.index),
           "type.numbers",
           "hierarchy",
           "warn",
@@ -795,9 +809,8 @@
       var twUpperRe = /class(?:Name)?=["']([^"']*\buppercase\b[^"']*)["']/g;
       while ((m = twUpperRe.exec(copyHtml)) !== null) {
         if (!/\btracking-(?:wide|wider|widest)\b/.test(m[1])) {
-          var upPos = text.indexOf(m[0]);
           add(
-            lineAt(upPos !== -1 ? upPos : 0),
+            lineAt(m.index),
             "type.caps-tracking",
             "restraint",
             "warn",
@@ -809,11 +822,15 @@
     }
 
     var scores = scoreDimensions(findings);
+    var errorCount = findings.filter(function (f) { return f.severity === "error"; }).length;
+    var warningCount = findings.length - errorCount;
     return {
       file: label,
       findings: findings,
       scores: scores,
-      passed: findings.length === 0,
+      errorCount: errorCount,
+      warningCount: warningCount,
+      passed: errorCount === 0,
     };
   }
 

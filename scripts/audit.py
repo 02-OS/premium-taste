@@ -330,12 +330,12 @@ def element_span(html: str, open_start: int, open_end: int, tag: str) -> tuple[i
     """Return the inner range of a balanced element, respecting quotes and nesting."""
     depth = 1
     cursor = open_end + 1
-    closer = f"</{tag}"
+    closer = f"</{tag.lower()}"
     while cursor < len(html) and depth:
         next_open = html.find("<", cursor)
         if next_open == -1:
             break
-        if html.startswith(closer, next_open) and (
+        if html[next_open : next_open + len(closer)].lower() == closer and (
             next_open + len(closer) >= len(html) or not html[next_open + len(closer)].isalnum()
         ):
             depth -= 1
@@ -856,8 +856,7 @@ def audit_text(text: str, file_label: str, allow_fonts: set[str] | None = None) 
         for m in re.finditer(r"<(div|span)\b([^>]*\bon(?:click|Click)\s*=[^>]*)>", copy_html, re.S):
             attrs = m.group(2)
             if not re.search(r'\brole=["\']?(?:button|link|menuitem|tab)', attrs, re.I):
-                pos = text.find(m.group(0))
-                ln = line_for_offset(text, pos if pos != -1 else 0)
+                ln = line_at(m.start())
                 add_finding(
                     findings,
                     lines,
@@ -872,7 +871,7 @@ def audit_text(text: str, file_label: str, allow_fonts: set[str] | None = None) 
 
         vp_m = re.search(r'<meta\b[^>]*name=["\']viewport["\'][^>]*content=["\']([^"\']+)["\']', text, re.I)
         if vp_m and re.search(r"(?:user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0+)?\b)", vp_m.group(1), re.I):
-            ln = line_for_offset(text, vp_m.start())
+            ln = line_at(vp_m.start())
             add_finding(
                 findings,
                 lines,
@@ -892,8 +891,7 @@ def audit_text(text: str, file_label: str, allow_fonts: set[str] | None = None) 
             or re.search(r'import\s+["\'][^"\']+\.css', text)
         )
         if tbl_m and not uses_external_css and "tabular-nums" not in text:
-            pos = text.find(tbl_m.group(0))
-            ln = line_for_offset(text, pos if pos != -1 else 0)
+            ln = line_at(tbl_m.start())
             add_finding(
                 findings,
                 lines,
@@ -909,8 +907,7 @@ def audit_text(text: str, file_label: str, allow_fonts: set[str] | None = None) 
         # type.caps-tracking on Tailwind uppercase class tokens
         for cm in re.finditer(r'class(?:Name)?=["\']([^"\']*\buppercase\b[^"\']*)["\']', copy_html):
             if not re.search(r"\btracking-(?:wide|wider|widest)\b", cm.group(1)):
-                pos = text.find(cm.group(0))
-                ln = line_for_offset(text, pos if pos != -1 else 0)
+                ln = line_at(cm.start())
                 add_finding(
                     findings,
                     lines,

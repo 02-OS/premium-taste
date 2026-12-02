@@ -137,6 +137,30 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit.line_for_offset(text, 2, newlines), 2)
         self.assertEqual(audit.line_for_offset(text, 4, newlines), 3)
 
+    def test_duplicate_onclick_and_uppercase_div_report_exact_lines(self) -> None:
+        text = (
+            '<script>\nconst s = \'<div onclick="go()">x</div>\';\n</script>\n'
+            '<div onclick="go()">First</div>\n'
+            '<div onclick="go()">Second</div>\n'
+            '<span class="uppercase">One</span>\n'
+            '<span class="uppercase">Two</span>\n'
+        )
+        findings = audit.audit_text(text, "exact.html")
+        onclick_lines = [f.line for f in findings if f.rule == "a11y.semantics"]
+        upper_lines = [f.line for f in findings if f.rule == "type.caps-tracking"]
+        self.assertEqual(onclick_lines, [4, 5])
+        self.assertEqual(upper_lines, [6, 7])
+
+    def test_uppercase_closing_div_handles_nested_action_group(self) -> None:
+        text = (
+            '<div class="actions">\n'
+            '  <div class="inner"><a class="btn">One</a></DIV>\n'
+            '  <a class="btn">Two</a>\n'
+            "</DIV>\n"
+        )
+        rules = [f.rule for f in audit.audit_text(text, "upper.html")]
+        self.assertIn("chrome.two-primaries", rules)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -290,10 +290,10 @@ python3 scripts/check_catalog.py</pre>
             <div class="terminal-card">
               <div class="terminal-bar">
                 <div class="term-tabs" role="tablist" aria-label="Token export format" id="export-tabs">
-                  <button type="button" role="tab" aria-selected="true" data-export="css">CSS Variables</button>
-                  <button type="button" role="tab" aria-selected="false" data-export="tailwind">Tailwind v4</button>
-                  <button type="button" role="tab" aria-selected="false" data-export="dtcg">W3C DTCG JSON</button>
-                  <button type="button" role="tab" aria-selected="false" data-export="design">DESIGN.md</button>
+                  <button type="button" role="tab" id="etab-css" aria-selected="true" aria-controls="token-export-code" data-export="css">CSS Variables</button>
+                  <button type="button" role="tab" id="etab-tailwind" aria-selected="false" aria-controls="token-export-code" data-export="tailwind">Tailwind v4</button>
+                  <button type="button" role="tab" id="etab-dtcg" aria-selected="false" aria-controls="token-export-code" data-export="dtcg">W3C DTCG JSON</button>
+                  <button type="button" role="tab" id="etab-design" aria-selected="false" aria-controls="token-export-code" data-export="design">DESIGN.md</button>
                 </div>
                 <div class="term-actions">
                   <div class="term-verbosity" id="design-verbosity" role="group" aria-label="DESIGN.md verbosity" hidden>
@@ -304,7 +304,7 @@ python3 scripts/check_catalog.py</pre>
                   <button type="button" class="term-copy copy-btn" data-copy-target="token-export-code">Copy</button>
                 </div>
               </div>
-              <pre id="token-export-code" tabindex="0"></pre>
+              <pre id="token-export-code" role="tabpanel" aria-labelledby="etab-css" tabindex="0"></pre>
             </div>
           </div>
         </div>

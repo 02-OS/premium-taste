@@ -29,6 +29,10 @@ while [ "$#" -gt 0 ]; do
       EXTRA_ARGS+=("$1" "$2")
       shift 2
       ;;
+    --agent=*)
+      EXTRA_ARGS+=("$1")
+      shift
+      ;;
     --uninstall|--no-agents-md|--mcp|--dry-run)
       EXTRA_ARGS+=("$1")
       shift
@@ -47,14 +51,12 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-while [ "$#" -gt 0 ]; do
-  if [[ "$1" == -* ]]; then
-    EXTRA_ARGS+=("$1")
-  else
-    TARGET="$1"
-  fi
-  shift
-done
+if [ "$#" -gt 1 ]; then
+  echo "Error: unexpected extra positional arguments after --: $*" >&2
+  exit 1
+elif [ "$#" -eq 1 ]; then
+  TARGET="$1"
+fi
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
@@ -76,4 +78,4 @@ else
   SRC_DIR="$(find "$TMP_DIR" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
 fi
 
-python3 "$SRC_DIR/scripts/install.py" "$TARGET" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+python3 "$SRC_DIR/scripts/install.py" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} -- "$TARGET"

@@ -7,12 +7,14 @@ import argparse
 import base64
 import glob
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 import re
 import select
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -179,7 +181,7 @@ EVAL_DOM_JS = r"""
         const fw = parseInt(cs.fontWeight, 10) || 400;
         if (fw < 300 && fs <= 18 && hairlineBodyText.length < 10) {
           hairlineBodyText.push({
-            element: tag + (el.className ? '.' + String(el.className).trim().split(/\s+/)[0] : ''),
+            element: tag + (classBits(el)[0] ? '.' + classBits(el)[0] : ''),
             text: el.textContent.trim().slice(0, 40),
             size: Number(fs.toFixed(1)),
             weight: fw,
@@ -227,7 +229,7 @@ EVAL_DOM_JS = r"""
         const hasTabular = tableFvn.includes('tabular-nums') || numericCells.some((td) => (getComputedStyle(td).fontVariantNumeric || '').toLowerCase().includes('tabular-nums'));
         if (!hasTabular && nonTabularTables.length < 10) {
           nonTabularTables.push({
-            element: 'table' + (el.className ? '.' + String(el.className).trim().split(/\s+/)[0] : ''),
+            element: 'table' + (classBits(el)[0] ? '.' + classBits(el)[0] : ''),
             sample: numericCells[0].textContent.trim().slice(0, 24),
           });
         }
@@ -308,20 +310,31 @@ class CdpClient:
     def __init__(self, ws_url: str, timeout: float = 15.0) -> None:
         parsed = urllib.parse.urlparse(ws_url)
         host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        default_port = 443 if parsed.scheme == "wss" else 80
+        port = parsed.port or default_port
         path = parsed.path or "/"
         if parsed.query:
             path += "?" + parsed.query
 
-        self.sock = socket.create_connection((host, port), timeout=timeout)
-        self.sock.settimeout(timeout)
+        raw_sock = socket.create_connection((host, port), timeout=timeout)
+        raw_sock.settimeout(timeout)
+        if parsed.scheme == "wss":
+            try:
+                ctx = ssl.create_default_context()
+                self.sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+            except Exception:
+                raw_sock.close()
+                raise
+        else:
+            self.sock = raw_sock
         self._buf = bytearray()
         self._next_id = 1
 
+        host_header = host if port == default_port else f"{host}:{port}"
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         req = (
             f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
+            f"Host: {host_header}\r\n"
             f"Upgrade: websocket\r\n"
             f"Connection: Upgrade\r\n"
             f"Sec-WebSocket-Key: {key}\r\n"
@@ -416,6 +429,8 @@ class CdpClient:
                 if "error" in data:
                     raise RuntimeError(f"CDP error on {method}: {data['error']}")
                 result = data.get("result", {})
+                if isinstance(result, dict) and result.get("errorText"):
+                    break
             elif wait_event and data.get("method") == wait_event:
                 seen_event = True
         return result
@@ -485,11 +500,10 @@ def evaluate_value(response: dict) -> object:
 
 
 def navigate_and_wait(client: CdpClient, url: str) -> None:
-    nav = client.call("Page.navigate", {"url": url})
+    nav = client.call("Page.navigate", {"url": url}, wait_event="Page.loadEventFired")
     error_text = nav.get("errorText") if isinstance(nav, dict) else None
     if error_text:
         raise RuntimeError(f"Page.navigate failed: {error_text}")
-    client.wait_for_event("Page.loadEventFired")
 
 
 def inspect_with_chromium(
@@ -639,16 +653,38 @@ def _read_limited(response, limit: int = MAX_HTTP_BYTES) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+class _StylesheetLinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "link":
+            return
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        rel_tokens = attr_map.get("rel", "").lower().split()
+        href = attr_map.get("href", "").strip()
+        if "stylesheet" in rel_tokens and href:
+            self.hrefs.append(href)
+
+
+def _extract_stylesheet_hrefs(html: str) -> list[str]:
+    parser = _StylesheetLinkParser()
+    parser.feed(html)
+    parser.close()
+    return parser.hrefs
+
+
 def inspect_http_fallback(url: str, allow_fonts: set[str]) -> tuple[dict, list[audit.Finding]]:
     assert_http_url(url)
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
             html = _read_limited(resp)
-    except (urllib.error.URLError, urllib.error.HTTPError) as exc:
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as exc:
         return {"mode": "http-static-fallback", "url": url, "error": str(exc)}, []
     findings = audit.audit_text(html, url, allow_fonts=allow_fonts)
     page = urllib.parse.urlparse(url)
-    for href in re.findall(r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']([^"\']+)["\']', html, re.I):
+    for href in _extract_stylesheet_hrefs(html):
         css_url = urllib.parse.urljoin(url, href)
         css_parts = urllib.parse.urlparse(css_url)
         if css_parts.scheme not in {"http", "https"} or css_parts.netloc != page.netloc:
@@ -657,7 +693,7 @@ def inspect_http_fallback(url: str, allow_fonts: set[str]) -> tuple[dict, list[a
             with urllib.request.urlopen(css_url, timeout=10) as css_resp:
                 css = _read_limited(css_resp)
             findings.extend(audit.audit_text(css, css_url, allow_fonts=allow_fonts))
-        except (urllib.error.URLError, urllib.error.HTTPError):
+        except (urllib.error.URLError, urllib.error.HTTPError, OSError):
             continue
     return {"mode": "http-static-fallback", "url": url}, findings
 
@@ -830,7 +866,7 @@ def dom_metrics_to_findings(
                 url,
                 0,
                 "type.no-hairline-body",
-                "typography",
+                "accessibility",
                 "error",
                 f"Computed font-weight {hb['weight']} at {hb['size']}px on {hb['element']} ({hb['text']!r}) harms reading legibility.",
                 "Use font-weight 400-500 for reading copy and UI labels <= 18px; reserve weights < 300 for display headlines >= 48px.",
@@ -843,7 +879,7 @@ def dom_metrics_to_findings(
                 url,
                 0,
                 "type.numbers",
-                "typography",
+                "hierarchy",
                 "warn",
                 f"Rendered numeric {nt['element']} (sample {nt['sample']!r}) lacks computed font-variant-numeric: tabular-nums.",
                 "Apply font-variant-numeric: tabular-nums on numeric tables so columns align vertically.",
@@ -882,23 +918,29 @@ def run_url_critique(
     shot_path = Path(screenshot_dir) if screenshot_dir else None
 
     if chrome_bin:
-        report_meta = inspect_with_chromium(
-            url, chrome_bin, desktop_width, mobile_width, screenshot_dir=shot_path
-        )
-        findings = dom_metrics_to_findings(
-            url, report_meta["desktop"], report_meta["mobile"], norm_fonts
-        )
+        try:
+            report_meta = inspect_with_chromium(
+                url, chrome_bin, desktop_width, mobile_width, screenshot_dir=shot_path
+            )
+            findings = dom_metrics_to_findings(
+                url, report_meta["desktop"], report_meta["mobile"], norm_fonts
+            )
+        except (RuntimeError, TimeoutError, OSError, urllib.error.URLError, ConnectionError) as exc:
+            report_meta = {"mode": "chromium-cdp", "chrome": chrome_bin, "url": url, "error": str(exc)}
+            findings = []
     else:
         report_meta, findings = inspect_http_fallback(url, norm_fonts)
 
+    error = report_meta.get("error")
     scores = audit.score_dimensions(findings)
     return {
         "url": url,
         "mode": report_meta["mode"],
         "meta": report_meta,
+        "error": error,
         "scores": scores,
         "findings": [f.__dict__ for f in findings],
-        "passed": len(findings) == 0,
+        "passed": (not error) and (len(findings) == 0),
         "screenshots": report_meta.get("screenshots", {}),
         "_finding_objects": findings,
     }
@@ -923,16 +965,22 @@ def main(argv: list[str] | None = None) -> int:
     assert_http_url(args.url)
     if args.ws_endpoint:
         allow_fonts = {f.strip().lower() for f in args.allow_font if f.strip()}
-        report_meta = inspect_with_websocket(args.ws_endpoint, args.url, args.desktop_width, args.mobile_width)
-        finding_objs = dom_metrics_to_findings(args.url, report_meta["desktop"], report_meta["mobile"], allow_fonts)
+        try:
+            report_meta = inspect_with_websocket(args.ws_endpoint, args.url, args.desktop_width, args.mobile_width)
+            finding_objs = dom_metrics_to_findings(args.url, report_meta["desktop"], report_meta["mobile"], allow_fonts)
+        except (RuntimeError, TimeoutError, OSError, urllib.error.URLError, ConnectionError) as exc:
+            report_meta = {"mode": "chromium-cdp", "chrome": args.ws_endpoint, "url": args.url, "error": str(exc)}
+            finding_objs = []
+        error = report_meta.get("error")
         scores = audit.score_dimensions(finding_objs)
         result = {
             "url": args.url,
             "mode": report_meta["mode"],
             "meta": report_meta,
+            "error": error,
             "scores": scores,
             "findings": [f.__dict__ for f in finding_objs],
-            "passed": len(finding_objs) == 0,
+            "passed": (not error) and (len(finding_objs) == 0),
             "screenshots": report_meta.get("screenshots", {}),
         }
     else:
@@ -948,31 +996,37 @@ def main(argv: list[str] | None = None) -> int:
         finding_objs = result.pop("_finding_objects")
         report_meta = result["meta"]
 
+    error = report_meta.get("error")
     if args.format == "json":
         print(json.dumps(result, indent=2))
     else:
         print(f"Premium Taste Live Critique — {args.url} ({report_meta['mode']})")
-        if report_meta["mode"] == "chromium-cdp":
-            d = report_meta["desktop"]
-            m = report_meta["mobile"]
-            print(
-                f"  Desktop {d['innerWidth']}px (scroll {d['scrollWidth']}px) · "
-                f"Mobile {m['innerWidth']}px (scroll {m['scrollWidth']}px)"
-            )
-            body_px = d.get("bodyFontSize")
-            body_label = f"{body_px:.1f}px" if isinstance(body_px, (int, float)) and not isinstance(body_px, bool) else "unknown"
-            print(
-                f"  Fonts: {', '.join(d.get('fonts') or []) or 'default'} | "
-                f"Body: {body_label} | H1s: {d.get('h1Count', 0)} | "
-                f"Radii: {len(d.get('radii') or [])} | First-fold filled CTAs: {len(d.get('firstFoldButtons') or [])}"
-            )
-            if report_meta.get("screenshots"):
-                print(f"  Screenshots: {report_meta['screenshots']}")
-            if d.get("skippedNegativeCount"):
-                print(f"  Note: skipped {d['skippedNegativeCount']} elements inside [data-taste-specimen=\"negative\"]")
-        print()
-        print(audit.format_text(finding_objs, 1))
+        if error:
+            print(f"ERROR: {error}", file=sys.stderr)
+        else:
+            if report_meta["mode"] == "chromium-cdp":
+                d = report_meta["desktop"]
+                m = report_meta["mobile"]
+                print(
+                    f"  Desktop {d['innerWidth']}px (scroll {d['scrollWidth']}px) · "
+                    f"Mobile {m['innerWidth']}px (scroll {m['scrollWidth']}px)"
+                )
+                body_px = d.get("bodyFontSize")
+                body_label = f"{body_px:.1f}px" if isinstance(body_px, (int, float)) and not isinstance(body_px, bool) else "unknown"
+                print(
+                    f"  Fonts: {', '.join(d.get('fonts') or []) or 'default'} | "
+                    f"Body: {body_label} | H1s: {d.get('h1Count', 0)} | "
+                    f"Radii: {len(d.get('radii') or [])} | First-fold filled CTAs: {len(d.get('firstFoldButtons') or [])}"
+                )
+                if report_meta.get("screenshots"):
+                    print(f"  Screenshots: {report_meta['screenshots']}")
+                if d.get("skippedNegativeCount"):
+                    print(f"  Note: skipped {d['skippedNegativeCount']} elements inside [data-taste-specimen=\"negative\"]")
+            print()
+            print(audit.format_text(finding_objs, 1))
 
+    if error:
+        return 1
     has_error = any(f.severity == "error" for f in finding_objs)
     return 0 if (args.warn_only or not has_error) else 1
 

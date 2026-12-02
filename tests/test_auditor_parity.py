@@ -78,6 +78,41 @@ CASES = {
         [],
     ),
     "allow": ("body { font-family: Inter, sans-serif; }\n", "face.css", ["Inter"]),
+    "unquoted-attrs": (
+        "<label for=email>Email</label>\n"
+        "<input id=email placeholder=name@studio.test />\n"
+        "<div class=actions>\n"
+        "  <a class=btn>One</a>\n"
+        "  <a class=btn>Two</a>\n"
+        "</div>\n",
+        "unquoted.html",
+        [],
+    ),
+    "uppercase-closing-div": (
+        '<div class="actions">\n'
+        '  <div class="inner">\n'
+        '    <a class="btn">One</a>\n'
+        "  </DIV>\n"
+        '  <a class="btn">Two</a>\n'
+        "</DIV>\n",
+        "upper.html",
+        [],
+    ),
+    "duplicate-onclick-and-script-lines": (
+        '<script>\nconst s = \'<div onclick="go()">x</div>\';\nconst t = "<table>";\n</script>\n'
+        '<div onclick="go()">First</div>\n'
+        '<div onclick="go()">Second</div>\n'
+        "<table><tr><td>1</td></tr></table>\n"
+        '<span class="uppercase">One</span>\n'
+        '<span class="uppercase">Two</span>\n',
+        "lines.html",
+        [],
+    ),
+    "non-markup-extension": (
+        '<p>This will unlock your workflow.</p>\n<div onclick="go()">x</div>\n',
+        "notes.txt",
+        [],
+    ),
 }
 
 
@@ -110,6 +145,71 @@ class AuditorParityTests(unittest.TestCase):
         allowed = self.findings(CASES["allow"][0], "face.css", ["Inter"])
         self.assertIn("type.avoid-tells", [item["rule"] for item in blocked])
         self.assertNotIn("type.avoid-tells", [item["rule"] for item in allowed])
+
+    def test_warning_only_snippet_sets_passed_true_in_auditor_js(self) -> None:
+        proc = subprocess.run(
+            [
+                NODE,
+                "-e",
+                (
+                    'const fs = require("fs"), vm = require("vm");'
+                    'const s = {}; vm.createContext(s);'
+                    'vm.runInContext(fs.readFileSync(process.env.AUDITOR, "utf8"), s);'
+                    'const r = s.PremiumTasteAudit.auditCode("a { color: #4f46e5; }\\n", "warn.css");'
+                    'process.stdout.write(JSON.stringify({passed: r.passed, errorCount: r.errorCount, len: r.findings.length}));'
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "AUDITOR": str(ROOT / "site" / "auditor.js")},
+        )
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["passed"])
+        self.assertEqual(out["errorCount"], 0)
+        self.assertEqual(out["len"], 1)
+
+    def test_format_inline_prose_handles_all_bold_strings_in_site_data(self) -> None:
+        script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const appSrc = fs.readFileSync(process.env.APP_JS, "utf8");
+const escapeMatch = appSrc.match(/function escapeHtml\([\s\S]*?\n  \}/);
+const formatMatch = appSrc.match(/function formatInlineProse\([\s\S]*?\n  \}/);
+const sandbox = { window: {} };
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.env.DATA_JS, "utf8"), sandbox);
+vm.runInContext(escapeMatch[0] + "\n" + formatMatch[0], sandbox);
+const data = sandbox.window.PREMIUM_TASTE_DATA;
+const all = [];
+for (const r of data.references || []) all.push(r.summary, ...(r.steal || []), ...(r.avoid || []));
+for (const p of data.patterns || []) all.push(p.summary, ...(p.layout || []), ...(p.states || []), ...(p.refuse || []), ...(p.litmus || []));
+let boldInputs = 0, strongOutputs = 0, bad = [];
+for (const s of all) {
+  if (typeof s !== "string") continue;
+  const bm = s.match(/\*\*[^*]+\*\*/g);
+  if (bm) boldInputs += bm.length;
+  const html = sandbox.formatInlineProse(s);
+  const sm = html.match(/<strong>[^<]+<\/strong>|<strong><code>[^<]+<\/code><\/strong>/g);
+  if (sm) strongOutputs += sm.length;
+  if (html.includes("*") || /<em>\s*,\s*<\/em>/.test(html)) bad.push({ s, html });
+}
+process.stdout.write(JSON.stringify({ boldInputs, strongOutputs, bad }));
+"""
+        proc = subprocess.run(
+            [NODE, "-e", script],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={
+                **os.environ,
+                "APP_JS": str(ROOT / "site" / "app.js"),
+                "DATA_JS": str(ROOT / "site" / "data.js"),
+            },
+        )
+        out = json.loads(proc.stdout)
+        self.assertGreaterEqual(out["boldInputs"], 23)
+        self.assertEqual(out["bad"], [])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -212,10 +213,16 @@ def update_mcp_json(target: Path, dry_run: bool) -> str:
     if mcp_file.exists():
         try:
             loaded = json.loads(mcp_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            loaded = {}
-        if isinstance(loaded, dict):
-            data = loaded
+        except json.JSONDecodeError as exc:
+            raise InstallError(
+                f"Refusing to overwrite {mcp_file}: invalid JSON (or JSONC comments) ({exc}). "
+                "Fix it manually to preserve existing MCP server entries."
+            ) from exc
+        if not isinstance(loaded, dict):
+            raise InstallError(
+                f"Refusing to overwrite {mcp_file}: top-level JSON value must be an object."
+            )
+        data = loaded
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         servers = {}
@@ -232,6 +239,9 @@ def update_mcp_json(target: Path, dry_run: bool) -> str:
 GEMINI_EXTENSION = """{
   "name": "premium-taste",
   "version": "1.1.0",
+  "description": "UI design judgment layer, 12 screen/flow patterns, 4 DESIGN.md token packs, and zero-dependency static/CDP UI auditors.",
+  "contextFileName": "AGENTS.md",
+  "skills": ".premium-taste/skills/",
   "mcpServers": {
     "premium-taste": {
       "command": "python3",
@@ -250,6 +260,25 @@ def inside_repo(target: Path) -> bool:
     return True
 
 
+def _strip_agents_pointer(text: str) -> tuple[str, bool]:
+    pattern = re.compile(
+        r"(?:\r?\n)*<!-- premium-taste:start -->.*?<!-- premium-taste:end -->(?:\r?\n)*",
+        re.S,
+    )
+    match = pattern.search(text)
+    if not match:
+        return text, False
+    before = text[: match.start()]
+    after = text[match.end() :]
+    if before and after:
+        updated = before + "\n\n" + after
+    else:
+        updated = before + after
+    if updated and not updated.endswith("\n"):
+        updated += "\n"
+    return updated, True
+
+
 def uninstall(target: Path, dry_run: bool) -> list[str]:
     manifest_path = target / ".premium-taste" / ".install-manifest.json"
     if not manifest_path.is_file():
@@ -263,19 +292,59 @@ def uninstall(target: Path, dry_run: bool) -> list[str]:
         raise InstallError("Install manifest files must be a list.")
     root = target.resolve()
     actions: list[str] = []
+    removed_paths: set[Path] = set()
+    candidate_dirs: set[Path] = set()
     for rel in files:
-        candidate = (target / str(rel))
-        if candidate.is_symlink():
-            resolved = candidate.resolve()
-        else:
-            resolved = candidate.resolve()
+        candidate = target / str(rel)
+        resolved = candidate.resolve()
         if resolved != root and root not in resolved.parents:
             actions.append(f"skip escaped path {rel}")
             continue
         if candidate.is_symlink() or candidate.is_file():
             actions.append(f"remove {candidate}")
+            parent = candidate.parent.resolve()
+            removed_paths.add(parent / candidate.name)
+            while parent != root and root in parent.parents:
+                candidate_dirs.add(parent)
+                parent = parent.parent
             if not dry_run:
                 candidate.unlink()
+
+    agents_file = target / "AGENTS.md"
+    if (agents_file.parent.resolve() / agents_file.name) not in removed_paths and agents_file.is_file() and not agents_file.is_symlink():
+        current = agents_file.read_text(encoding="utf-8")
+        updated, changed = _strip_agents_pointer(current)
+        if changed:
+            actions.append(f"strip premium-taste block from {agents_file}")
+            if not dry_run:
+                agents_file.write_text(updated, encoding="utf-8")
+
+    mcp_file = target / ".mcp.json"
+    if (mcp_file.parent.resolve() / mcp_file.name) not in removed_paths and mcp_file.is_file() and not mcp_file.is_symlink():
+        try:
+            mcp_data = json.loads(mcp_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            mcp_data = None
+        if isinstance(mcp_data, dict):
+            servers = mcp_data.get("mcpServers")
+            if isinstance(servers, dict) and "premium-taste" in servers:
+                del servers["premium-taste"]
+                actions.append(f"remove premium-taste entry from {mcp_file}")
+                if not dry_run:
+                    mcp_file.write_text(json.dumps(mcp_data, indent=2) + "\n", encoding="utf-8")
+
+    for directory in sorted(candidate_dirs, key=lambda p: len(p.parts), reverse=True):
+        if not directory.is_dir() or directory.is_symlink():
+            continue
+        entries = list(directory.iterdir())
+        if dry_run:
+            if all((directory / entry.name) in removed_paths for entry in entries):
+                removed_paths.add(directory)
+                actions.append(f"remove empty directory {directory}")
+        else:
+            if not entries:
+                directory.rmdir()
+                actions.append(f"remove empty directory {directory}")
     return actions
 
 
@@ -367,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
         if "agents" in selected or "codex" in selected:
             remember(actions, managed, target, target / ".agents" / "skills" / "premium-taste" / "SKILL.md", AGENT_SKILL, args.dry_run)
         if "codex" in selected:
-            remember(actions, managed, target, target / ".codex" / "skills" / "critique-ui" / "SKILL.md", AGENT_SKILL, args.dry_run)
+            remember(actions, managed, target, target / ".codex" / "skills" / "critique-ui" / "SKILL.md", CLAUDE_SKILL, args.dry_run)
         if "gemini" in selected:
             remember(
                 actions,
