@@ -41,6 +41,7 @@
   function formatInlineProse(str) {
     return escapeHtml(str)
       .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/\*([^*]+)\*/g, "<em>$1</em>");
   }
 
@@ -52,6 +53,11 @@
   function wireTablist(tablistEl, onChange) {
     if (!tablistEl) return;
     var tabs = Array.prototype.slice.call(tablistEl.querySelectorAll('[role="tab"]'));
+    var panelCounts = {};
+    tabs.forEach(function (t) {
+      var pid = t.getAttribute("aria-controls");
+      if (pid) panelCounts[pid] = (panelCounts[pid] || 0) + 1;
+    });
     function activate(tab) {
       tabs.forEach(function (t) {
         var active = t === tab;
@@ -60,8 +66,12 @@
         var panelId = t.getAttribute("aria-controls");
         if (panelId) {
           var panel = document.getElementById(panelId);
-          if (panel && !panel.classList.contains("stage-sheet")) {
-            panel.hidden = !active;
+          if (panel) {
+            if (panelCounts[panelId] > 1) {
+              if (active && t.id) panel.setAttribute("aria-labelledby", t.id);
+            } else if (!panel.classList.contains("stage-sheet")) {
+              panel.hidden = !active;
+            }
           }
         }
       });
@@ -85,26 +95,51 @@
     });
   }
 
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = Boolean(document.execCommand && document.execCommand("copy"));
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function wireCopyButton(btn, getText) {
     if (!btn) return;
     var orig = btn.textContent;
     var resetTimer = 0;
+    function showStatus(label, succeeded) {
+      window.clearTimeout(resetTimer);
+      btn.textContent = label;
+      btn.classList.toggle("is-copied", Boolean(succeeded));
+      resetTimer = window.setTimeout(function () {
+        btn.textContent = orig;
+        btn.classList.remove("is-copied");
+      }, 1500);
+    }
+    function tryFallback(text) {
+      if (fallbackCopyText(text)) showStatus("Copied ✓", true);
+      else showStatus("Copy failed", false);
+    }
     btn.addEventListener("click", function () {
       var text = typeof getText === "function" ? getText() : "";
       if (!text) return;
-      function done() {
-        window.clearTimeout(resetTimer);
-        btn.textContent = "Copied ✓";
-        btn.classList.add("is-copied");
-        resetTimer = window.setTimeout(function () {
-          btn.textContent = orig;
-          btn.classList.remove("is-copied");
-        }, 1500);
-      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(done);
+        navigator.clipboard.writeText(text).then(
+          function () { showStatus("Copied ✓", true); },
+          function () { tryFallback(text); }
+        );
       } else {
-        done();
+        tryFallback(text);
       }
     });
   }
@@ -183,7 +218,7 @@
 
   var SCENARIOS = {
     ai: {
-      beforeLabel: "FAIL · 17 violations",
+      beforeLabel: "FAIL · 18 violations",
       afterLabel: "precise-technical · PASS",
       notes: [
         { rule: "product.first-screen", text: "Replaces 4 vanity stat boxes and an upgrade banner with context files + diff output immediately." },
@@ -274,7 +309,7 @@
       },
     },
     pricing: {
-      beforeLabel: "FAIL · 13 violations",
+      beforeLabel: "FAIL · 14 violations",
       afterLabel: "precise-technical · PASS",
       notes: [
         { rule: "skeleton.saas-landing", text: "Turns 3 shadowed 'MOST POPULAR' feature boxes into a scannable specification table." },
@@ -641,9 +676,12 @@
       if (!res.findings.length) {
         auditVerdict.textContent = "PASS · 0 rule violations";
         auditVerdict.className = "audit-verdict status-pass";
+      } else if (res.passed) {
+        auditVerdict.textContent = "WARN · " + res.findings.length + " warning(s)";
+        auditVerdict.className = "audit-verdict status-warn";
       } else {
-        auditVerdict.textContent = (res.passed ? "WARN · " : "FAIL · ") + res.findings.length + " violation(s)";
-        auditVerdict.className = "audit-verdict " + (res.passed ? "" : "status-fail");
+        auditVerdict.textContent = "FAIL · " + res.findings.length + " violation(s)";
+        auditVerdict.className = "audit-verdict status-fail";
       }
     }
 
@@ -968,8 +1006,8 @@
     var surfaces = {
       "step-0-canvas": c.surface || rawSurfaces["step-0-canvas"] || c.surface,
       "step-1-raised": c["surface-raised"] || rawSurfaces["step-1-raised"] || c["surface-raised"],
-      "step-2-subtle": rawSurfaces["step-2-subtle"] || (packColors["surface-subtle"] || c.surface),
-      "step-3-inverted": rawSurfaces["step-3-inverted"] || c.ink,
+      "step-2-subtle": c["surface-subtle"] || rawSurfaces["step-2-subtle"] || (packColors["surface-subtle"] || c.surface),
+      "step-3-inverted": c.ink || rawSurfaces["step-3-inverted"] || c.ink,
     };
 
     if (surfaceStepsEl) {
@@ -1154,8 +1192,27 @@
           lines.push("---");
           var srvs = packObj.surfaceRows || [];
           if (srvs.length) {
+            var stepKeys = ["step-0-canvas", "step-1-raised", "step-2-subtle", "step-3-inverted"];
             lines.push("", "## Surfaces", "| Step | Token | Hex | Purpose |", "| --- | --- | --- | --- |");
-            srvs.forEach(function (r) { lines.push("| " + r.step + " | `" + r.token + "` | `" + r.hex + "` | " + r.purpose + " |"); });
+            srvs.forEach(function (r, idx) {
+              var editedHex = c[r.token] || surfaces[stepKeys[idx]] || r.hex;
+              lines.push("| " + r.step + " | `" + r.token + "` | `" + editedHex + "` | " + r.purpose + " |");
+            });
+          }
+          var typoKeys = Object.keys(typoRoles);
+          if (typoKeys.length) {
+            lines.push("", "## Type Scale Detail", "| Role | Family | Size | Weight | Line Height | Letter Spacing |", "| --- | --- | --- | --- | --- | --- |");
+            typoKeys.forEach(function (rk) {
+              var tp = typoRoles[rk];
+              var fam = String(tp.fontFamily || "").split(",")[0].trim() + (tp.fontStyle ? " (" + tp.fontStyle + ")" : "");
+              lines.push("| " + capitalizeFirst(rk) + " | " + fam + " | " + (tp.fontSize || "") + " | " + (tp.fontWeight || "") + " | " + (tp.lineHeight || "") + " | " + (tp.letterSpacing || "0em") + " |");
+            });
+          }
+          if (packObj.imageryNotes) {
+            lines.push("", "## Imagery", packObj.imageryNotes);
+          } else if (packObj.imagery && Object.keys(packObj.imagery).length) {
+            lines.push("", "## Imagery");
+            Object.keys(packObj.imagery).forEach(function (ik) { lines.push("- `" + ik + "`: " + packObj.imagery[ik]); });
           }
           var prompts = packObj.agentPrompts || [];
           if (prompts.length) {
@@ -1280,7 +1337,10 @@
       btn.addEventListener("click", function () {
         loadTokenPack(btn.getAttribute("data-use-tokens"));
         var target = document.getElementById("tokens");
-        if (target) target.scrollIntoView({ behavior: "smooth" });
+        if (target) {
+          var reduceMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+          target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
+        }
       });
     });
   }

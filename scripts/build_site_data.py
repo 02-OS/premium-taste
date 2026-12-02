@@ -324,6 +324,7 @@ def parse_tokens() -> dict[str, dict]:
         matter, body = split_frontmatter(text)
         name_m = re.search(r"^name:\s*(.+)$", matter, re.M)
         imagery = parse_yaml_map(matter, "imagery")
+        imagery_notes = section_para(body, "Imagery")
         pack = {
             "name": strip_quotes(name_m.group(1)) if name_m else direction_id,
             "direction": direction_id,
@@ -341,6 +342,8 @@ def parse_tokens() -> dict[str, dict]:
         }
         if imagery:
             pack["imagery"] = imagery
+        if imagery_notes:
+            pack["imageryNotes"] = imagery_notes
         out[direction_id] = pack
     return out
 
@@ -445,6 +448,8 @@ def render_design_md(direction_id: str, pack: dict, verbosity: str = "extended")
     ]
     if pack.get("imagery"):
         lines.extend(["", "## Imagery", *(f"- `{k}`: {v}" for k, v in pack["imagery"].items())])
+    elif pack.get("imageryNotes"):
+        lines.extend(["", "## Imagery", pack["imageryNotes"]])
     if prompts:
         lines.extend(["", "## Starter Component Prompt", f"- {prompts[0]}"])
     return "\n".join(lines) + "\n"

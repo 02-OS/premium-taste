@@ -1531,7 +1531,8 @@ window.PREMIUM_TASTE_DATA = {
         "Build a hairline header bar: `56px` height on `#f3efe6`, bottom border `1px solid #ddd4c6`, left wordmark in Newsreader 18px, right text links in Public Sans 14px `#5c564c` (`24px` gap), active link in `#1c1915` with `1px` underline—no search pills or colored buttons.",
         "Build a square reservation form field: visible 14px label `#1c1915` positioned `8px` above a `44px` input (`#f7f4ee` fill, `1px solid #8d8476` border, `0px` radius), with inline helper text in `13px #5c564c` and `2px` offset `#1c1915` `:focus-visible` outline.",
         "Build a firing availability note: flat layout with no card box, `Sold out · Next firing Dec 4` set inline in `14px #7a3e2e` above a single underlined text trigger `Join firing waitlist`."
-      ]
+      ],
+      "imageryNotes": "Natural daylight studio photography and tactile close-ups provide the warmth this chrome withholds. Place frames flush inside `#eae4d8` mattes or directly on `#f3efe6` with `0px` radius (`rounded.none`). Declare explicit `width` and `height`. Never invent warm cream boxes with pastel gradient blobs where object photography belongs."
     },
     "cinematic-dark": {
       "name": "Night Room",
@@ -1660,7 +1661,8 @@ window.PREMIUM_TASTE_DATA = {
         "Build a dense night screening schedule row: flat `#141311` rows separated by `1px solid #2a2825`, hover state `#262420` with zero shadow/lift, 4-column grid (`19:30` in `tabular-nums`, title `#f3f0e8`, venue `#9c978e`, status `Tickets` or `Sold out`), `44px` minimum row height.",
         "Build a minimal night audio transport bar (`#1e1c19` fill, top rule `1px solid #746e66`): track title + italic artist credit on the left, `02:14 / 04:50` (`tabular-nums`) centered, single square `Pause` button and underlined `Tracklist` toggle on the right.",
         "Build a top dark masthead: `56px` height on `#141311`, `1px solid #2a2825` bottom seam, left lowercase wordmark (`#f3f0e8`), 3 plain navigation links (`14px`, `#9c978e` hovering to `#f3f0e8`), zero search pills or notification badges."
-      ]
+      ],
+      "imageryNotes": "Photography, film stills, or album sleeves supply the only saturation in the room. Render edge-to-edge or inside sharp `0px` frames (`rounded.none`) with declared dimensions. If placing title text near an image, isolate the text beside the work on `#141311` or over an explicit opaque/stepped band—never a thin gradient glow."
     },
     "precise-technical": {
       "name": "Instrument",
@@ -1776,7 +1778,8 @@ window.PREMIUM_TASTE_DATA = {
         "Build an inline filter toolbar: `32px` height search input (`#ffffff`, `1px solid #c4c6bd`, `4px` radius, explicit `<label>` beside it), segmented filter buttons inside `#ecece6` track, and one `32px` `#1b1d1c` primary trigger (`New deploy`) on the right.",
         "Build an inspection console strip: `#1b1d1c` background, `4px` radius, header bar displaying command label in `#a6aca7`, `13px IBM Plex Mono` payload text in `#edf0ec`, and a crisp `1px solid #4e5450` Copy button.",
         "Build a documentation 3-zone grid: `240px` left nav on `#f5f5f2`, flexible center prose column capped at `68ch` on `#ffffff` (`16px` body, `1.5` leading), `200px` sticky section ToC on the right with `1px solid #e2e3dc` active indicator line."
-      ]
+      ],
+      "imageryNotes": "Product UI and documentation rely on real interface state, crisp SVG sparklines/diagrams grounded in telemetry, or honest terminal captures. Keep crops crisp (`0px–4px` border-radius) framed by `1px solid #e2e3dc`. Never insert stock lifestyle avatars or floating 3D illustrations."
     },
     "editorial-print": {
       "name": "Column",
@@ -1904,7 +1907,8 @@ window.PREMIUM_TASTE_DATA = {
         "Build a full-width documentary figure block inside the column: sharp `0px` image with declared dimensions, `8px` spacing to a `14px Public Sans` caption (`#4e4944`) and trailing italic photographer credit, closed by a `1px solid #d8d0c4` hairline.",
         "Build a typographic pull quote: `28px Source Serif 4` italic quote in `#1c1917`, `24px` vertical padding, `1px solid #1c1917` border-top and border-bottom, zero background fill or side bar.",
         "Build a dispatch archive list below a `1px solid #1c1917` divider: `1px solid #d8d0c4` rows pairing right-aligned `tabular-nums` date (`14px Public Sans #4e4944`), story headline (`20px Source Serif 4`), and section tag—zero card boxes."
-      ]
+      ],
+      "imageryNotes": "Documentary photography and archival plates earn full-column or bled width with square `0px` corners and explicit `width`/`height`. Always place a crisp `14px Public Sans` factual caption beneath the photograph naming subject and photographer. Never crop into glossy squircles or stack headline text over un-scrimmed photos."
     }
   }
 };
